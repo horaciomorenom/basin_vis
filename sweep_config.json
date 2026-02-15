@@ -1,0 +1,7 @@
+{
+    "rho_start": 10.0,
+    "rho_end": 30.0,
+    "num_frames": 300,
+    "framerate": 30,
+    "base_config": "base_config.json"
+}

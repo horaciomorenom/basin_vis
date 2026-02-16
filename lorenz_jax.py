@@ -3,7 +3,6 @@ import jax.numpy as jnp
 from jax import jit, vmap
 from functools import partial
 import numpy as np
-import matplotlib.pyplot as plt
 from scipy.ndimage import maximum_filter, minimum_filter, binary_dilation
 import sys
 import os
@@ -11,8 +10,7 @@ import time
 import argparse
 import json
 from datetime import datetime
-import matplotlib.patches as mpatches
-from matplotlib.colors import ListedColormap
+from plotting import save_plot, save_amr_plot, save_wallpaper
 
 # Ensure JAX uses the Metal backend if available
 try:
@@ -133,59 +131,6 @@ def load_parameters(config_file):
         print(f"Config file '{config_file}' not found. Using internal defaults.")
         
     return defaults
-
-AXES_RECT = [0.05, 0.05, 0.9, 0.9]
-
-def save_plot(grid, params, pass_num, run_dir):
-    res = grid.shape[0]
-    fig = plt.figure(figsize=(10, 8))
-    ax = fig.add_axes(AXES_RECT)
-    
-    cmap = ListedColormap(['lightgray', '#ff6b6b', '#4ecdc4']) 
-    
-    ax.imshow(grid, cmap=cmap, origin='lower',
-               extent=[params['x_min'], params['x_max'], params['z_min'], params['z_max']],
-               aspect='auto', vmin=0, vmax=2) 
-    
-    ax.set_xlabel('x')
-    ax.set_ylabel('z')
-    ax.set_title(f'Pass {pass_num} ({res}x{res}) - GPU')
-    
-    red_patch = mpatches.Patch(color='#ff6b6b', label='C+')
-    blue_patch = mpatches.Patch(color='#4ecdc4', label='C-')
-    ax.legend(handles=[red_patch, blue_patch], loc='upper right', framealpha=0.9)
-    
-    filename = os.path.join(run_dir, "figures", f"basin_pass_{pass_num}.png")
-    plt.savefig(filename, dpi=100) 
-    plt.close()
-
-def save_amr_plot(mask, params, pass_num, run_dir):
-    fig = plt.figure(figsize=(10, 8))
-    ax = fig.add_axes(AXES_RECT)
-    
-    ax.imshow(mask, cmap='binary', origin='lower', 
-               extent=[params['x_min'], params['x_max'], params['z_min'], params['z_max']],
-               aspect='auto')
-    
-    ax.set_xlabel('x')
-    ax.set_ylabel('z')
-    ax.set_title(f'AMR Structure Pass {pass_num} (Margin={params["margin"]})')
-    
-    filename = os.path.join(run_dir, "figures", f"amr_structure_pass_{pass_num}.png")
-    plt.savefig(filename, dpi=100)
-    plt.close()
-
-def save_wallpaper(grid, params, pass_num, run_dir):
-    fig = plt.figure(figsize=(10, 10)) 
-    ax = fig.add_axes([0, 0, 1, 1]) 
-    ax.axis('off')
-    
-    cmap = ListedColormap(['lightgray', "#473953", "#edd43d"])
-    ax.imshow(grid, cmap=cmap, origin='lower', aspect='auto', vmin=0, vmax=2)
-    
-    filename = os.path.join(run_dir, "figures", f"wallpaper_pass_{pass_num}.png")
-    plt.savefig(filename, dpi=300, bbox_inches=0, pad_inches=0)
-    plt.close()
 
 def save_raw_data(grid, params, pass_num, run_dir):
     filename = os.path.join(run_dir, "data", f"grid_pass_{pass_num}.npz")

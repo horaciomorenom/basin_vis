@@ -1,0 +1,8 @@
+{
+    "rotation_axis": "z",
+    "angle_start": 0.0,
+    "angle_end": 360.0,
+    "num_frames": 360,
+    "framerate": 30,
+    "base_config": "base_config.json"
+}

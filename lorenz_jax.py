@@ -11,6 +11,7 @@ import argparse
 import json
 from datetime import datetime
 from plotting import save_plot, save_amr_plot, save_wallpaper
+from surface import parse_surface, compute_initial_conditions, get_rotation_axes, compute_rotated_initial_conditions
 
 # Ensure JAX uses the Metal backend if available
 try:
@@ -61,24 +62,19 @@ def classify_single(final_pos, C_plus, C_minus):
     return jnp.where(d_plus < d_minus, 1, 2)
 
 @partial(jit, static_argnames=['steps'])
-def solve_batch_kernel(coords, sigma, rho, beta, C_plus, C_minus, dt, steps):
+def solve_batch_kernel(initial_states, sigma, rho, beta, C_plus, C_minus, dt, steps):
     """
     The main kernel exposed to the Python driver.
+    Takes (N, 3) initial states with [x, y, z] columns.
     """
-    x0 = coords[:, 0]
-    z0 = coords[:, 1]
-    y0 = -x0  # Match original logic
-    
-    initial_states = jnp.stack([x0, y0, z0], axis=1)
-    
     final_states = vmap(integrate_single_path, in_axes=(0, None, None, None, None, None))(
         initial_states, sigma, rho, beta, dt, steps
     )
-    
+
     results = vmap(classify_single, in_axes=(0, None, None))(
         final_states, C_plus, C_minus
     )
-    
+
     return results
 
 # --- 2. Helper Functions ---
@@ -112,8 +108,10 @@ def load_parameters(config_file):
         "sigma": 10.0,
         "beta": 8.0/3.0,
         "rho": 20.0,
+        "surface": "y=-x",
         "x_min": -20.0, "x_max": 20.0,
-        "z_min": 0.0, "z_max": 10.0,
+        "y_min": -20.0, "y_max": 20.0,
+        "z_min": 0.0, "z_max": 50.0,
         "initial_res": 100,
         "levels": 4,
         "margin": 1
@@ -136,27 +134,27 @@ def save_raw_data(grid, params, pass_num, run_dir):
     filename = os.path.join(run_dir, "data", f"grid_pass_{pass_num}.npz")
     np.savez_compressed(filename, grid=np.array(grid), params=params)
 
-def batch_process(coords, params, C_plus, C_minus, batch_size=500000):
-    total_points = coords.shape[0]
+def batch_process(initial_states, params, C_plus, C_minus, batch_size=500000):
+    total_points = initial_states.shape[0]
     results = np.zeros(total_points, dtype=int)
-    
+
     dt = 0.01
     t_span = 40.0
     steps = int(t_span / dt)
-    
+
     j_sigma = params['sigma']
     j_rho = params['rho']
     j_beta = params['beta']
     j_C_plus = jnp.array(C_plus)
     j_C_minus = jnp.array(C_minus)
-    
+
     for i in range(0, total_points, batch_size):
-        batch_coords = coords[i : i + batch_size]
-        j_coords = jnp.array(batch_coords)
-        j_res = solve_batch_kernel(j_coords, j_sigma, j_rho, j_beta, 
+        batch_states = initial_states[i : i + batch_size]
+        j_states = jnp.array(batch_states)
+        j_res = solve_batch_kernel(j_states, j_sigma, j_rho, j_beta,
                                    j_C_plus, j_C_minus, dt, steps)
         results[i : i + batch_size] = np.array(j_res.block_until_ready())
-        
+
     return results
 
 # --- 3. Main Logic ---
@@ -173,13 +171,24 @@ def main():
     args = parser.parse_args()
     
     params = load_parameters(args.config)
-    
+
+    # Determine surface mode: rotation or algebraic
+    rotation_mode = 'rotation_axis' in params and 'rotation_angle' in params
+    if rotation_mode:
+        rotation_axis = params['rotation_axis']
+        rotation_angle = params['rotation_angle']
+        h_axis, v_axis = get_rotation_axes(rotation_axis)
+        surface_str = f"rotate_{rotation_axis}({rotation_angle:.1f}°)"
+    else:
+        surface_str = params.get('surface', 'y=-x')
+        dependent_var, expr_tree, h_axis, v_axis = parse_surface(surface_str)
+
     do_log = args.log
     do_fast = args.fast
-    
+
     # Global plotting switch
     do_plots = not args.no_plot
-    
+
     # Only allow specific plots if global plotting is enabled
     do_amr_plot = args.plot_amr and do_plots
     do_wallpaper = args.wallpaper and do_plots
@@ -197,6 +206,7 @@ def main():
     start_time = time.time()
     
     log_message(run_dir, f"Run started in {run_dir} on JAX/Metal", do_log)
+    log_message(run_dir, f"Plotting surface: {surface_str} (axes: {h_axis}, {v_axis})", do_log)
     if do_fast:
         log_message(run_dir, "Fast mode enabled: Intermediate plots and data will not be saved.", do_log)
     if not do_plots:
@@ -206,13 +216,18 @@ def main():
     # --- PART A: Initial Coarse Pass (Level 0) ---
     pass_start = time.time()
     log_message(run_dir, "--- Pass 0 (Coarse) ---", do_log)
-    
-    x_vals = np.linspace(params['x_min'], params['x_max'], params['initial_res'])
-    z_vals = np.linspace(params['z_min'], params['z_max'], params['initial_res'])
-    X, Z = np.meshgrid(x_vals, z_vals)
-    all_coords = np.column_stack((X.ravel(), Z.ravel()))
 
-    flat_results = batch_process(all_coords, params, C_plus, C_minus)
+    h_vals = np.linspace(params[f'{h_axis}_min'], params[f'{h_axis}_max'], params['initial_res'])
+    v_vals = np.linspace(params[f'{v_axis}_min'], params[f'{v_axis}_max'], params['initial_res'])
+    H, V = np.meshgrid(h_vals, v_vals)
+    if rotation_mode:
+        all_initial_states = compute_rotated_initial_conditions(
+            H.ravel(), V.ravel(), rotation_axis, rotation_angle)
+    else:
+        all_initial_states = compute_initial_conditions(
+            H.ravel(), V.ravel(), dependent_var, expr_tree, h_axis, v_axis)
+
+    flat_results = batch_process(all_initial_states, params, C_plus, C_minus)
     grid = flat_results.reshape((params['initial_res'], params['initial_res']))
     
     # Save Outputs (Only if fast mode is OFF, or if this is the ONLY pass)
@@ -251,19 +266,24 @@ def main():
             save_amr_plot(refine_mask, params, level, run_dir)
 
         # 4. Generate Coordinates for Refinement
-        x_vals = np.linspace(params['x_min'], params['x_max'], new_res)
-        z_vals = np.linspace(params['z_min'], params['z_max'], new_res)
+        h_vals = np.linspace(params[f'{h_axis}_min'], params[f'{h_axis}_max'], new_res)
+        v_vals = np.linspace(params[f'{v_axis}_min'], params[f'{v_axis}_max'], new_res)
         rows, cols = np.where(refine_mask)
-        
+
         if len(rows) > 0:
-            tasks_x = x_vals[cols]
-            tasks_z = z_vals[rows]
-            coords_to_compute = np.column_stack((tasks_x, tasks_z))
-            
+            tasks_h = h_vals[cols]
+            tasks_v = v_vals[rows]
+            if rotation_mode:
+                refine_states = compute_rotated_initial_conditions(
+                    tasks_h, tasks_v, rotation_axis, rotation_angle)
+            else:
+                refine_states = compute_initial_conditions(
+                    tasks_h, tasks_v, dependent_var, expr_tree, h_axis, v_axis)
+
             pct = (len(rows) / (new_res**2)) * 100
             log_message(run_dir, f"Computing {len(rows)} points ({pct:.2f}% of grid) on GPU...", do_log)
-            
-            refined_results = batch_process(coords_to_compute, params, C_plus, C_minus)
+
+            refined_results = batch_process(refine_states, params, C_plus, C_minus)
             
             # Update Grid
             grid[(rows, cols)] = refined_results

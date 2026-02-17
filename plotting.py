@@ -8,7 +8,22 @@ from matplotlib.colors import ListedColormap
 
 AXES_RECT = [0.05, 0.05, 0.9, 0.9]
 
+def _surface_axes(params):
+    """Derive axis labels and extents from the surface parameter."""
+    surface_str = params.get('surface', 'y=-x') if isinstance(params, dict) else 'y=-x'
+    dep = surface_str.split('=')[0].strip().lower()
+    free = [v for v in ['x', 'y', 'z'] if v != dep]
+    h_axis, v_axis = free[0], free[1]
+    extent = [
+        params.get(f'{h_axis}_min', params.get('x_min', -20)),
+        params.get(f'{h_axis}_max', params.get('x_max', 20)),
+        params.get(f'{v_axis}_min', params.get('z_min', 0)),
+        params.get(f'{v_axis}_max', params.get('z_max', 50)),
+    ]
+    return surface_str, h_axis, v_axis, extent
+
 def save_plot(grid, params, pass_num, run_dir):
+    surface_str, h_axis, v_axis, extent = _surface_axes(params)
     res = grid.shape[0]
     fig = plt.figure(figsize=(10, 8))
     ax = fig.add_axes(AXES_RECT)
@@ -16,12 +31,11 @@ def save_plot(grid, params, pass_num, run_dir):
     cmap = ListedColormap(['lightgray', '#ff6b6b', '#4ecdc4'])
 
     ax.imshow(grid, cmap=cmap, origin='lower',
-               extent=[params['x_min'], params['x_max'], params['z_min'], params['z_max']],
-               aspect='auto', vmin=0, vmax=2)
+               extent=extent, aspect='auto', vmin=0, vmax=2)
 
-    ax.set_xlabel('x')
-    ax.set_ylabel('z')
-    ax.set_title(f'Pass {pass_num} ({res}x{res}) - GPU')
+    ax.set_xlabel(h_axis)
+    ax.set_ylabel(v_axis)
+    ax.set_title(f'Pass {pass_num} ({res}x{res}) | Surface: {surface_str}')
 
     red_patch = mpatches.Patch(color='#ff6b6b', label='C+')
     blue_patch = mpatches.Patch(color='#4ecdc4', label='C-')
@@ -32,16 +46,16 @@ def save_plot(grid, params, pass_num, run_dir):
     plt.close()
 
 def save_amr_plot(mask, params, pass_num, run_dir):
+    surface_str, h_axis, v_axis, extent = _surface_axes(params)
     fig = plt.figure(figsize=(10, 8))
     ax = fig.add_axes(AXES_RECT)
 
     ax.imshow(mask, cmap='binary', origin='lower',
-               extent=[params['x_min'], params['x_max'], params['z_min'], params['z_max']],
-               aspect='auto')
+               extent=extent, aspect='auto')
 
-    ax.set_xlabel('x')
-    ax.set_ylabel('z')
-    ax.set_title(f'AMR Structure Pass {pass_num} (Margin={params["margin"]})')
+    ax.set_xlabel(h_axis)
+    ax.set_ylabel(v_axis)
+    ax.set_title(f'AMR Structure Pass {pass_num} (Margin={params["margin"]}) | Surface: {surface_str}')
 
     filename = os.path.join(run_dir, "figures", f"amr_structure_pass_{pass_num}.png")
     plt.savefig(filename, dpi=100)
@@ -56,6 +70,47 @@ def save_wallpaper(grid, params, pass_num, run_dir):
     ax.imshow(grid, cmap=cmap, origin='lower', aspect='auto', vmin=0, vmax=2)
 
     filename = os.path.join(run_dir, "figures", f"wallpaper_pass_{pass_num}.png")
+    plt.savefig(filename, dpi=300, bbox_inches=0, pad_inches=0)
+    plt.close()
+
+
+def _rotation_axes(params):
+    """Derive axis labels and extent from rotation parameters."""
+    rotation_axis = params.get('rotation_axis', 'z')
+    from surface import get_rotation_axes
+    h_axis, v_axis = get_rotation_axes(rotation_axis)
+    extent = [
+        params.get(f'{h_axis}_min', -20),
+        params.get(f'{h_axis}_max', 20),
+        params.get(f'{v_axis}_min', 0),
+        params.get(f'{v_axis}_max', 50),
+    ]
+    angle = params.get('rotation_angle', 0.0)
+    radius = (extent[1] - extent[0]) / 2.0
+    return h_axis, v_axis, extent, angle, radius
+
+
+def save_rotation_plot(grid, params, pass_num, run_dir):
+    """Basin plot for rotation mode: no ticks, radius and angle overlay."""
+    h_axis, v_axis, extent, angle, radius = _rotation_axes(params)
+
+    fig = plt.figure(figsize=(10, 10))
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.axis('off')
+
+    cmap = ListedColormap(['lightgray', "#473953", "#edd43d"])
+    ax.imshow(grid, cmap=cmap, origin='lower', extent=extent,
+              aspect='auto', vmin=0, vmax=2)
+
+    label = r'$R = {:.1f}$,  $\theta = {:.1f}°$'.format(radius, angle)
+    ax.text(
+        0.05, 0.95, label,
+        transform=ax.transAxes, fontsize=20,
+        verticalalignment='top',
+        bbox=dict(boxstyle='square,pad=0.5', fc='white', ec='none', alpha=1.0)
+    )
+
+    filename = os.path.join(run_dir, "figures", f"rotation_pass_{pass_num}.png")
     plt.savefig(filename, dpi=300, bbox_inches=0, pad_inches=0)
     plt.close()
 
